@@ -3,13 +3,21 @@
    ============================================ */
 
 /* === Settings Tab === */
-.swipe-navigation-settings {
-	/* Uses default Obsidian settings styling */
+/* Themes such as Blue Topaz set "padding: 8px 0" on every row, from before
+   Obsidian gave the rows a background: their text then touches its edges.
+   Restores Obsidian's own padding, which its grouped settings keep anyway. */
+.vertical-tab-content.swipe-navigation-settings .setting-item:not(.setting-item-heading) {
+	padding: var(--size-4-4);
+}
+
+.vertical-tab-content.swipe-navigation-settings .setting-item-heading,
+.swipe-navigation-settings > p {
+	padding: 0 var(--size-4-4);
 }
 
 /* === Compatibility List === */
 .swipe-navigation-compat-list {
-	padding-left: var(--size-4-4);
+	padding-left: calc(var(--size-4-4) * 2);
 	color: var(--text-muted);
 }
 
@@ -28,74 +36,106 @@
 	font-size: var(--font-ui-smaller);
 }
 
-/* === Swipe Indicators === */
-/* Positioned at the swiped pane's edges via --swipe-nav-pane-* (set from main.ts) */
+/* === Swipe Indicator === */
+/* Modelled on Chrome for macOS: a disc slides in from the edge until half of it
+   shows. The container covers the swiped pane and clips the disc to it;
+   SwipeIndicator.ts sets --swipe-nav-progress (1 = threshold) per frame. */
 .swipe-nav-indicator {
+	--swipe-nav-radius: 70px;
+	--swipe-nav-shift: calc(var(--swipe-nav-progress) * var(--swipe-nav-radius));
+	display: none;
 	position: fixed;
-	top: var(--swipe-nav-pane-center, 50%);
-	transform: translateY(-50%);
-	height: 80px;
-	width: 0;
-	opacity: 0;
+	overflow: hidden;
 	pointer-events: none;
 	z-index: 9999;
+}
+
+.swipe-nav-indicator.is-visible {
+	display: block;
+}
+
+.swipe-nav-indicator-disc {
+	position: absolute;
+	top: calc(50% - var(--swipe-nav-radius));
+	left: calc(var(--swipe-nav-radius) * -2);
+	width: calc(var(--swipe-nav-radius) * 2);
+	height: calc(var(--swipe-nav-radius) * 2);
+	translate: var(--swipe-nav-shift);
+	transition: scale 0.12s ease-out;
+	will-change: translate, scale, opacity;
+}
+
+/* Text color with a background-colored arrow: dark on light themes, light on dark
+   ones. ::before follows the fingers, ::after adds the "ready" emphasis on top. */
+.swipe-nav-indicator-disc::before,
+.swipe-nav-indicator-disc::after {
+	content: '';
+	position: absolute;
+	inset: 0;
+	border-radius: 50%;
+	background: var(--text-normal);
+}
+
+.swipe-nav-indicator-disc::before {
+	opacity: clamp(0.15, var(--swipe-nav-progress) * 0.4, 0.4);
+}
+
+.swipe-nav-indicator-disc::after {
+	opacity: 0;
+	transition: opacity 0.12s ease-out;
+}
+
+.swipe-nav-indicator-icon {
+	--icon-size: 48px;
+	--icon-stroke: 2px;
+	z-index: 1;
+	position: absolute;
+	top: 0;
+	right: 0;
+	width: 50%;
+	height: 100%;
 	display: flex;
 	align-items: center;
 	justify-content: center;
+	color: var(--background-primary);
 }
 
-.swipe-nav-indicator-left {
-	left: var(--swipe-nav-pane-left, 0);
-	background: linear-gradient(to right, var(--interactive-accent), transparent);
-	border-radius: 0 var(--radius-m) var(--radius-m) 0;
+.swipe-nav-indicator.is-forward .swipe-nav-indicator-disc {
+	left: 100%;
+	translate: calc(var(--swipe-nav-shift) * -1);
 }
 
-.swipe-nav-indicator-right {
-	right: var(--swipe-nav-pane-right, 0);
-	background: linear-gradient(to left, var(--interactive-accent), transparent);
-	border-radius: var(--radius-m) 0 0 var(--radius-m);
+.swipe-nav-indicator.is-forward .swipe-nav-indicator-icon {
+	right: 50%;
+	transform: scaleX(-1);
 }
 
-.swipe-nav-indicator.animating {
-	transition: width 0.25s ease-out, opacity 0.25s ease-out;
+/* Lifting the fingers now navigates */
+.swipe-nav-indicator.is-ready .swipe-nav-indicator-disc {
+	scale: 1.07;
 }
 
-.swipe-nav-indicator.ready {
-	background: var(--interactive-accent);
+.swipe-nav-indicator.is-ready .swipe-nav-indicator-disc::after {
+	opacity: 0.65;
 }
 
-.swipe-nav-indicator-left.ready {
-	background: linear-gradient(to right, var(--interactive-accent), var(--interactive-accent-hover));
-}
-
-.swipe-nav-indicator-right.ready {
-	background: linear-gradient(to left, var(--interactive-accent), var(--interactive-accent-hover));
-}
-
-/* Arrow icon */
-.swipe-nav-indicator-arrow {
+/* Duration: DECAY_ANIMATION_DURATION in types.ts */
+.swipe-nav-indicator.is-releasing .swipe-nav-indicator-disc {
 	opacity: 0;
-	transition: opacity 0.15s ease-out;
-	width: 20px;
-	height: 20px;
-	position: relative;
+	transition: translate 0.25s ease-out, scale 0.25s ease-out, opacity 0.25s ease-out;
 }
 
-.swipe-nav-indicator-arrow::before {
-	content: '';
-	position: absolute;
-	top: 50%;
-	left: 50%;
-	width: 10px;
-	height: 10px;
-	border-top: 2px solid var(--text-on-accent);
-	border-left: 2px solid var(--text-on-accent);
-}
+/* Fades in at its final place instead of sliding */
+@media (prefers-reduced-motion: reduce) {
+	.swipe-nav-indicator {
+		--swipe-nav-shift: var(--swipe-nav-radius);
+	}
 
-.swipe-nav-indicator-left .swipe-nav-indicator-arrow::before {
-	transform: translate(-30%, -50%) rotate(-45deg);
-}
+	.swipe-nav-indicator-disc {
+		opacity: var(--swipe-nav-progress);
+	}
 
-.swipe-nav-indicator-right .swipe-nav-indicator-arrow::before {
-	transform: translate(-70%, -50%) rotate(135deg);
+	.swipe-nav-indicator.is-ready .swipe-nav-indicator-disc {
+		scale: none;
+	}
 }

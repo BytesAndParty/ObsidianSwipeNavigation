@@ -9,6 +9,9 @@ main.js
 # obsidian
 data.json
 
+# recorded gesture traces (contain note paths); fixtures in test/ stay tracked
+/traces/
+
 # macOS
 .DS_Store
 

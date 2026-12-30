@@ -2,7 +2,7 @@
 
 ## v1.1 Rework: Bugs, Handling & Feel
 
-Started 2026-10-14 after a code review. Findings are numbered F1–F46; the phases below reference them. Overview, order and decisions: [PLAN.md](PLAN.md).
+Started 2026-10-14 after a code review. Findings are numbered F1–F51; the phases below reference them. Overview, order and decisions: [PLAN.md](PLAN.md).
 
 **Handover 2026-10-15 (evening):** everything is committed on `main` (not pushed). Build green, `bun test` 47 of 50 green. Phase 2 is work in progress, Phase 3 is a draft, nothing is tested on a device yet. Where things stand, what was tried and how to continue: [PLAN.md → Übergabe](PLAN.md#übergabe-stand-2026-10-15-abends).
 
@@ -83,6 +83,19 @@ Five traces (macOS, 120 Hz, DPR 2, Obsidian 1.14.4 on Chrome 150, sensitivity 40
 - [ ] **F44 `analyze-traces` counts (0,0) events.** They bridge pauses and merge gestures (one row covered 6 gestures over 5.7 s). The recognizer skips them. Fix in `splitGestures` and `decayingTailLength`. Also: the column `tail↓` in the output was misread once, the 271 to 383 values are the `zero` column.
 - [ ] **F45 Replay expectations do not fit real recordings.** `test/replay.test.ts` expects one direction per scenario, so 4 of the 5 traces fail (the cause is Robert's preparation swipes, not only recognizer errors). Proposal: expectations per time window `{from, to, expect: back | forward | none, note}`, checking the recognizer's decision (`navigate` plus direction) because the replay knows no history; known errors marked `todo`. Suitable: `back-cancel` (most valuable), `back-fast`, `back-slow`, `scroll-then-swipe`. Missing recordings: hold then lift, forward, 60 Hz, a long history so no preparation swipes are needed.
 - [-] **F46 Three-finger recording is unclear, parked (2026-10-16).** `three-finger.json` has 981 events with dx = dy = 0 in 17 series (only in this recording), strokes break off mid-motion, 3 short strokes back did nothing and 2 forward swipes were swallowed. Obsidian's own `swipe` navigation never fired (at least 7 times it should have). Not proven: how many fingers were used and which macOS setting was active (the recorder does not capture either). Robert decided to leave three fingers out for now. If it comes back: record `three-finger-native` (plugin off, macOS "Swipe between pages" on two or three fingers) and `three-finger-plugin` (plugin on), 5 notes in the history, and have the recorder store the macOS setting or ask for it.
+
+#### Findings of 2026-12-30
+
+- [~] **F47 Stacked tabs scrolled *and* navigated.** The scroll check stopped at the pane, but stacked tabs scroll in a container around the panes. Now the check walks on to the document root. Checked in Obsidian 1.15.1 with injected scroll events: scrolls inside the stack, navigates only at its edge.
+- [~] **F48 A pop-out opened after the Mac slept could disable swiping in the main window.** Every window has its own `performance.timeOrigin`; after sleep a pop-out's timestamps were ahead by the sleep time, so no gesture in the main window ended until its clock caught up. Now pop-out times are converted to the main window's clock (`src/clock.ts`), and the recognizer starts over without navigating if time jumps back by more than `gestureGapMs`. Checked in Obsidian with a time origin shifted by 1 h; not checked with real sleep.
+- [~] **F49 Swipes navigated before the fingers lifted.** Reported: resting past the threshold navigated after 400 ms (the release fallback). On macOS the lift now decides, from two signals that complement each other. Checked in Obsidian 1.15.1 and 1.16.2 with injected AppKit events that carry scroll phases; no real trackpad recording yet.
+  - `WheelEvent.momentum`: `true` from the first momentum event, so a slowing finger is no longer taken for momentum (F41). On by default from Chromium 151 (Electron 44 has 152). Obsidian 1.15.1 has Chromium 150 and needs `--enable-blink-features=WheelEventMomentum`.
+  - Electron's `webContents` `input-event` over `electron.remote`: `gestureScrollEnd` about 100 ms after a lift without momentum, nothing while the fingers rest. Works without the flag. Every event costs a message from the main process, so `ScrollEndWatcher` only listens during a horizontal swipe.
+  - With both, nothing is inferred and no timer navigates. Without the flag, a lift into momentum is still inferred (v3): a finger that slows down like momentum can navigate before it lifts, and momentum can push a short swipe over the threshold.
+  - With `input-event`, a swipe stays on the side where it started, as in browsers: moving back too far while cancelling no longer navigates the other way.
+  - Open: feed `mom` and `inputEvents` into `test/replay.test.ts` once recordings with them exist.
+- [~] **F50 Recordings were easy to lose.** Nothing was saved unless "● REC" in the status bar was clicked, and the hint disappeared after 10 s. Now the notice stays with a "Stop and save" button, the settings have a "Start recording" button, and disabling the plugin saves a running recording.
+- [x] **F51 Setting rows without padding in Blue Topaz.** The theme sets `.vertical-tab-content .setting-item { padding: 8px 0 }`, from before Obsidian gave the rows a background. Obsidian's own settings are not affected because they use setting groups. Now `styles.css` restores the padding for this tab.
 
 ### Phase 0: Measure
 

@@ -68,7 +68,7 @@ export class SwipeNavigationSettingsTab extends PluginSettingTab {
 
 		new Setting(containerEl)
 			.setName('Debug mode')
-			.setDesc('Log swipe decisions to the developer console (Cmd+Opt+I) and enable gesture recording: the commands "Start gesture recording" and "Stop gesture recording" save raw trackpad input as a trace file in the plugin folder.')
+			.setDesc('Log swipe decisions to the developer console (Cmd+Opt+I) and add the gesture recording commands to the command palette.')
 			.addToggle(toggle => toggle
 				.setValue(this.plugin.settings.debugMode)
 				.onChange(async (value) => {
@@ -76,12 +76,26 @@ export class SwipeNavigationSettingsTab extends PluginSettingTab {
 					await this.plugin.saveSettings();
 				}));
 
+		new Setting(containerEl)
+			.setName('Gesture recording')
+			.setDesc('Record raw trackpad input to tune the swipe detection. Pick a gesture, perform it, then choose "Stop and save" in the notice. Only then a trace file is written to the "traces" folder of this plugin.')
+			.addButton(button => button
+				.setButtonText(this.plugin.isRecording ? 'Stop and save' : 'Start recording')
+				.onClick(() => {
+					this.app.setting.close();
+					if (this.plugin.isRecording) {
+						void this.plugin.stopRecording();
+					} else {
+						this.plugin.chooseRecording();
+					}
+				}));
+
 		// === Info Section ===
 
 		new Setting(containerEl).setName('How to use').setHeading();
 
 		containerEl.createEl('p', {
-			text: 'Swipe left/right with two fingers on your trackpad to navigate back and forward through the note history of the pane under the pointer. The edge indicator shows your progress — release when the arrow appears to navigate, or swipe back to cancel. Content that scrolls horizontally, like a wide table, scrolls first; swiping navigates once it has reached its edge.'
+			text: 'Swipe left/right with two fingers on your trackpad to navigate back and forward through the note history of the pane under the pointer. The edge indicator shows your progress: once the arrow lights up, lifting your fingers navigates. Swipe back before you lift to cancel. Content that scrolls horizontally, like a wide table, scrolls first; swiping navigates once it has reached its edge.'
 		});
 		containerEl.createEl('p', {
 			text: 'Three-finger swipes are built into Obsidian on macOS and need no plugin: set "Swipe between pages" to "Swipe with three fingers" or "Swipe with two or three fingers" in System Settings > Trackpad > More Gestures.'

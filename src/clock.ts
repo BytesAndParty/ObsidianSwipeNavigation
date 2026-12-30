@@ -1,6 +1,7 @@
 // === Clock ===
-// Absolute times in ms (epoch-based), comparable across the main window and
-// pop-outs, which each have their own performance time origin.
+// Times in ms on the main window's clock, comparable across the main window and
+// pop-outs. Every window has its own performance.timeOrigin, and those disagree
+// by the sleep time once the Mac slept between opening two windows (F48).
 
 export function now(): number {
 	return performance.timeOrigin + performance.now();
@@ -8,6 +9,10 @@ export function now(): number {
 
 // event.timeStamp is relative to the time origin of the window the event came from
 export function absoluteEventTime(event: Event): number {
-	const view = (event as UIEvent).view;
-	return (view ?? window).performance.timeOrigin + event.timeStamp;
+	const view = (event as UIEvent).view ?? window;
+	if (view === window) {
+		return performance.timeOrigin + event.timeStamp;
+	}
+	// The age of the event does not depend on the time origin of its window
+	return now() - (view.performance.now() - event.timeStamp);
 }

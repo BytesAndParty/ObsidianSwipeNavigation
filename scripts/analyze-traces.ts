@@ -178,6 +178,15 @@ function markerLabel(marker: TraceMarker): string {
 	}
 }
 
+/** Diagnostic signals for lifted fingers, on the same clock as the gesture table (F49) */
+function liftSignals(trace: GestureTrace): string {
+	const scrollEnds = trace.inputEvents?.filter(e => e.type === 'gestureScrollEnd').map(e => Math.round(e.t));
+	const momentumStarts = trace.events.filter((e, i) => e.mom && !trace.events[i - 1]?.mom).map(e => Math.round(e.t));
+	const momentumSupported = trace.events.some(e => e.mom !== undefined);
+	return `scroll end @ ${scrollEnds ? scrollEnds.join(' ') || 'never' : 'not recorded'}, `
+		+ `momentum starts @ ${momentumSupported ? momentumStarts.join(' ') || 'never' : 'not supported'}`;
+}
+
 function analyse(file: string) {
 	const trace = JSON.parse(readFileSync(file, 'utf8')) as GestureTrace;
 	const env = trace.environment;
@@ -190,6 +199,8 @@ function analyse(file: string) {
 		`${trace.events.length} events in ${Math.round(trace.durationMs)} ms` +
 		`${trace.truncated ? ' (TRUNCATED)' : ''}, mouse-like notches: ${mouseLike}, with modifiers: ${withModifiers}`,
 	);
+
+	console.log(liftSignals(trace));
 
 	const gestures = splitGestures(trace.events, trace.markers);
 	console.table(gestures.map((events, i) => summariseGesture(i, events, trace.markers, gestures[i + 1]?.[0].t)));

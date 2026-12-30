@@ -10,7 +10,7 @@ Since Obsidian is built on Electron, it **does not have access to native OS trac
 
 1. Listens to `wheel` events from your trackpad
 2. Detects horizontal scrolling (`deltaX`) caused by two-finger swipes
-3. Infers when your fingers leave the trackpad (the trackpad's momentum or a short pause), because wheel events do not report it
+3. Detects when your fingers leave the trackpad: on macOS from Electron's input events during a swipe, otherwise inferred from the trackpad's momentum or a short pause
 4. Navigates the swiped pane's history if the swipe went far enough or was a quick flick, at most once per swipe
 
 This is a **workaround**, not a native gesture implementation.

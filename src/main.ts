@@ -1,13 +1,15 @@
-import { Notice, Plugin, WorkspaceLeaf, normalizePath } from 'obsidian';
+import { Notice, Platform, Plugin, WorkspaceLeaf, normalizePath } from 'obsidian';
 import {
 	SwipeNavigationSettings, DEFAULT_SETTINGS, MIN_DELTA_FOR_LOG,
-	SWIPE_THRESHOLD_MULTIPLIER, DECAY_ANIMATION_DURATION
+	SWIPE_THRESHOLD_MULTIPLIER
 } from './types';
 import { SwipeNavigationSettingsTab } from './SettingsTab';
 import { evaluateGestureStart } from './context';
 import { GestureAxis, GestureRecognizer, SwipeDirection, SwipeRelease } from './GestureRecognizer';
 import { GestureRecorder, RecordingScenario, ScenarioSuggestModal, saveTrace } from './GestureRecorder';
 import { absoluteEventTime, now } from './clock';
+import { ScrollEndWatcher } from './inputEvents';
+import { SwipeIndicator } from './SwipeIndicator';
 
 // === Type Declarations for Obsidian Internal API ===
 
@@ -22,6 +24,9 @@ declare module 'obsidian' {
 	interface App {
 		commands: {
 			executeCommandById(id: string): boolean;
+		};
+		setting: {
+			close(): void;
 		};
 	}
 	interface WorkspaceLeaf {
@@ -56,25 +61,26 @@ export default class SwipeNavigationPlugin extends Plugin {
 		release: release => this.onSwipeRelease(release),
 		end: () => this.onGestureEnd(),
 	}, DEFAULT_SETTINGS.sensitivity * SWIPE_THRESHOLD_MULTIPLIER);
+	// Reports lifted fingers during a swipe (macOS)
+	private scrollEnd = new ScrollEndWatcher(() => this.recognizer.tick(now()));
 	private gestureTimer: { win: Window; id: number } | null = null;
 	private gestureLeaf: WorkspaceLeaf | null = null; // null = rejected at gesture start
-	private shownDirection: SwipeDirection | null = null;
 	private shownReady: boolean = false;
 
-	// Visual indicator elements
-	private indicatorLeft: HTMLElement | null = null;
-	private indicatorRight: HTMLElement | null = null;
+	private indicator: SwipeIndicator;
 
 	// Gesture recording (debug mode only)
 	private recorder = new GestureRecorder();
 	private recordingStatusEl: HTMLElement | null = null;
+	private recordingNotice: Notice | null = null;
 
 	async onload() {
 		await this.loadSettings();
+		this.recognizer.scrollEnd = this.scrollEnd;
 
 		this.addSettingTab(new SwipeNavigationSettingsTab(this.app, this));
 
-		this.createIndicators();
+		this.indicator = new SwipeIndicator();
 		this.attachToWindow(window);
 		this.app.workspace.onLayoutReady(() => this.attachToOpenWindows());
 		this.registerEvent(this.app.workspace.on('window-open', (_workspaceWindow, win) => this.attachToWindow(win)));
@@ -89,7 +95,9 @@ export default class SwipeNavigationPlugin extends Plugin {
 		this.windowCleanups.forEach(cleanup => cleanup());
 		this.windowCleanups.clear();
 		this.clearGestureTimer();
-		this.removeIndicators();
+		this.scrollEnd.stop();
+		void this.stopRecording();
+		this.indicator.destroy();
 		this.log('Plugin unloaded');
 	}
 
@@ -117,100 +125,10 @@ export default class SwipeNavigationPlugin extends Plugin {
 			this.scheduleGestureTimer(window);
 		}
 
-		// Rescue the indicators before the pop-out's document goes away
-		if (this.indicatorLeft?.doc === win.document) {
-			this.moveIndicatorsTo(document);
+		// Rescue the indicator before the pop-out's document goes away
+		if (this.indicator.doc === win.document) {
+			this.indicator.moveTo(document);
 		}
-	}
-
-	// === Visual Indicators ===
-
-	private createIndicators() {
-		// Left indicator (for "back" navigation)
-		this.indicatorLeft = document.body.createDiv({
-			cls: 'swipe-nav-indicator swipe-nav-indicator-left',
-		});
-		this.indicatorLeft.createDiv({ cls: 'swipe-nav-indicator-arrow' });
-
-		// Right indicator (for "forward" navigation)
-		this.indicatorRight = document.body.createDiv({
-			cls: 'swipe-nav-indicator swipe-nav-indicator-right',
-		});
-		this.indicatorRight.createDiv({ cls: 'swipe-nav-indicator-arrow' });
-	}
-
-	private removeIndicators() {
-		this.indicatorLeft?.remove();
-		this.indicatorRight?.remove();
-		this.indicatorLeft = null;
-		this.indicatorRight = null;
-	}
-
-	private moveIndicatorsTo(doc: Document) {
-		for (const indicator of [this.indicatorLeft, this.indicatorRight]) {
-			if (indicator && indicator.doc !== doc) {
-				doc.body.appendChild(indicator);
-			}
-		}
-	}
-
-	/** Show the indicators at the edges of the swiped pane, not the window. */
-	private placeIndicators(leaf: WorkspaceLeaf) {
-		const paneEl = leaf.view.containerEl;
-		const rect = paneEl.getBoundingClientRect();
-		this.moveIndicatorsTo(paneEl.doc);
-
-		for (const indicator of [this.indicatorLeft, this.indicatorRight]) {
-			indicator?.style.setProperty('--swipe-nav-pane-center', `${rect.top + rect.height / 2}px`);
-			indicator?.style.setProperty('--swipe-nav-pane-left', `${rect.left}px`);
-			indicator?.style.setProperty('--swipe-nav-pane-right', `${paneEl.win.innerWidth - rect.right}px`);
-		}
-	}
-
-	private updateIndicator(direction: SwipeDirection, progress: number, ready: boolean) {
-		const indicator = direction === 'back' ? this.indicatorLeft : this.indicatorRight;
-		if (!indicator) return;
-
-		const clampedProgress = Math.min(Math.max(progress, 0), 1);
-		const width = clampedProgress * 60; // max 60px width
-
-		indicator.style.width = `${width}px`;
-		indicator.style.opacity = `${clampedProgress}`;
-
-		// Show arrow when ready to navigate on release
-		const arrow = indicator.querySelector('.swipe-nav-indicator-arrow') as HTMLElement;
-		if (arrow) {
-			arrow.style.opacity = ready ? '1' : '0';
-		}
-
-		indicator.classList.toggle('ready', ready);
-	}
-
-	private resetIndicators() {
-		if (this.indicatorLeft) {
-			this.indicatorLeft.style.width = '0';
-			this.indicatorLeft.style.opacity = '0';
-			this.indicatorLeft.classList.remove('ready');
-		}
-		if (this.indicatorRight) {
-			this.indicatorRight.style.width = '0';
-			this.indicatorRight.style.opacity = '0';
-			this.indicatorRight.classList.remove('ready');
-		}
-	}
-
-	private animateIndicatorReset() {
-		// Add transition class for smooth animation
-		this.indicatorLeft?.classList.add('animating');
-		this.indicatorRight?.classList.add('animating');
-
-		this.resetIndicators();
-
-		// Remove transition class after animation completes
-		setTimeout(() => {
-			this.indicatorLeft?.classList.remove('animating');
-			this.indicatorRight?.classList.remove('animating');
-		}, DECAY_ANIMATION_DURATION);
 	}
 
 	// === Two-Finger Swipe Detection ===
@@ -225,7 +143,9 @@ export default class SwipeNavigationPlugin extends Plugin {
 
 		// Negative deltaX swipes back, unless the user reversed the direction
 		const dx = this.settings.invertDirection ? -event.deltaX : event.deltaX;
-		this.recognizer.feed({ t: absoluteEventTime(event), dx, dy: event.deltaY }, () => this.beginGesture(event));
+		// Only macOS tells momentum apart for every trackpad (F49)
+		const momentum = Platform.isMacOS ? event.momentum : undefined;
+		this.recognizer.feed({ t: absoluteEventTime(event), dx, dy: event.deltaY, momentum }, () => this.beginGesture(event));
 		this.scheduleGestureTimer(event.win);
 
 		// Debug logging (only when debugMode is enabled)
@@ -257,7 +177,10 @@ export default class SwipeNavigationPlugin extends Plugin {
 		this.recorder.mark('axis', { axis });
 
 		if (axis === 'horizontal' && this.gestureLeaf) {
-			this.placeIndicators(this.gestureLeaf);
+			this.indicator.place(this.gestureLeaf.view.containerEl);
+			if (Platform.isMacOS) {
+				this.scrollEnd.start(this.gestureLeaf.view.containerEl.win);
+			}
 		}
 	}
 
@@ -265,15 +188,11 @@ export default class SwipeNavigationPlugin extends Plugin {
 		const leaf = this.gestureLeaf;
 		if (!leaf) return;
 
-		// Crossing the start point: hide the previous direction's indicator, it is no longer updated
-		if (direction !== this.shownDirection) {
-			this.resetIndicators();
-			this.shownDirection = direction;
-		}
-
-		// Nothing to show without history in this direction
+		// Like in Chrome, nothing to show without history in this direction
 		if (direction && this.canNavigate(leaf, direction)) {
-			this.updateIndicator(direction, progress, ready);
+			this.indicator.show(direction, progress, ready);
+		} else {
+			this.indicator.hide();
 		}
 
 		if (ready !== this.shownReady) {
@@ -298,10 +217,9 @@ export default class SwipeNavigationPlugin extends Plugin {
 		if (release.navigate && release.direction && leaf && this.settings.enabled && this.canNavigate(leaf, release.direction)) {
 			this.navigate(leaf, release.direction);
 		}
+		this.scrollEnd.stop();
 
-		// Smoothly animate indicators back to zero
-		this.animateIndicatorReset();
-		this.shownDirection = null;
+		this.indicator.release(release.navigate);
 		this.shownReady = false;
 	}
 
@@ -387,7 +305,7 @@ export default class SwipeNavigationPlugin extends Plugin {
 			checkCallback: (checking) => {
 				if (!this.settings.debugMode || this.recorder.isRecording) return false;
 				if (!checking) {
-					new ScenarioSuggestModal(this.app, scenario => this.startRecording(scenario)).open();
+					this.chooseRecording();
 				}
 				return true;
 			},
@@ -411,6 +329,14 @@ export default class SwipeNavigationPlugin extends Plugin {
 		}));
 	}
 
+	get isRecording(): boolean {
+		return this.recorder.isRecording;
+	}
+
+	chooseRecording() {
+		new ScenarioSuggestModal(this.app, scenario => this.startRecording(scenario)).open();
+	}
+
 	private startRecording(scenario: RecordingScenario) {
 		this.recorder.start(scenario);
 
@@ -421,12 +347,21 @@ export default class SwipeNavigationPlugin extends Plugin {
 		statusEl.addEventListener('click', () => void this.stopRecording());
 		this.recordingStatusEl = statusEl;
 
-		new Notice(`Recording "${scenario.name}"\n\n${scenario.instructions}\n\nClick "● REC" in the status bar to stop.`, 10000);
+		// Stays until the recording ends: the status bar item is easy to miss, and
+		// a recording that is never stopped is never saved
+		this.recordingNotice = new Notice(createFragment(fragment => {
+			fragment.createDiv({ text: `● Recording "${scenario.name}"`, cls: 'swipe-nav-recording' });
+			fragment.createEl('p', { text: scenario.instructions });
+			fragment.createEl('button', { text: 'Stop and save' })
+				.addEventListener('click', () => void this.stopRecording());
+		}), 0);
 	}
 
-	private async stopRecording() {
+	async stopRecording() {
 		this.recordingStatusEl?.remove();
 		this.recordingStatusEl = null;
+		this.recordingNotice?.hide();
+		this.recordingNotice = null;
 
 		const trace = this.recorder.stop({ settings: { ...this.settings }, pluginVersion: this.manifest.version });
 		if (!trace) return;

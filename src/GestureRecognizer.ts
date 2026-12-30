@@ -3,8 +3,13 @@
 // navigate or cancel. Pure logic without DOM or 'obsidian' imports, so
 // bun test can drive it with synthetic gestures and recorded traces.
 //
-// Wheel events cannot tell "finger resting", "finger lifted" and momentum
-// apart, so the release is inferred. Momentum slows down at a steady rate:
+// Like in browsers, a swipe ends when the fingers lift. Two signals tell (F49):
+// the first event with momentum = true, and the end of the scroll gesture
+// reported by a ScrollEndSource when no momentum follows. With both, nothing
+// is inferred and no timer releases a swipe.
+//
+// Without them, wheel events cannot tell "finger resting", "finger lifted" and
+// momentum apart, so the release is inferred. Momentum slows down at a steady rate:
 // every 20 % of speed it loses takes the same time. A finger that stops
 // loses speed faster and faster. When the speed has dropped by one step
 // after its peak, the swipe freezes and the release is pending; if the next
@@ -15,12 +20,21 @@
 export type SwipeDirection = 'back' | 'forward';
 export type GestureAxis = 'horizontal' | 'vertical';
 export type GesturePhase = 'idle' | 'tracking' | 'swiping' | 'releasing' | 'rejected' | 'settling';
-export type ReleaseReason = 'momentum' | 'timeout';
+export type ReleaseReason = 'lift' | 'momentum' | 'timeout' | 'clock-reset';
 
 export interface WheelSample {
 	t: number;  // ms
 	dx: number; // negative = towards "back" (already reversed if the user swapped directions)
 	dy: number;
+	momentum?: boolean; // the fingers have lifted; undefined where Chromium does not tell
+}
+
+/** Reports the end of a scroll gesture, which only follows once the fingers lifted. */
+export interface ScrollEndSource {
+	/** Whether the source works, i.e. has reported anything during this swipe. */
+	readonly active: boolean;
+	/** Whether the scroll gesture has ended. Only asked once the wheel events pause. */
+	ended(): boolean;
 }
 
 export interface SwipeRelease {
@@ -73,7 +87,8 @@ export const RECOGNIZER_DEFAULTS = {
 	// Decision
 	flickMinProgress: 0.4,        // a flick navigates from this progress on
 	flickVelocity: 1.5,           // px/ms
-	releaseTimeoutMs: 400,        // fallback release when no momentum follows
+	releaseTimeoutMs: 400,        // fallback release when no momentum follows and no ScrollEndSource works
+	restMs: 80,                   // pause that means resting or lifted fingers: momentum pauses up to 67 ms (F43)
 	gestureGapMs: 150,            // pause that ends a gesture outside of swiping
 	// Vertical scrolling that slows down or pauses gives way to a horizontal swipe
 	restartMinDelta: 2,           // px
@@ -97,6 +112,7 @@ interface FrozenSwipe extends SpeedPoint {
 
 export class GestureRecognizer {
 	threshold: number; // px from the start point to "ready"
+	scrollEnd: ScrollEndSource | null = null;
 
 	private readonly handler: GestureHandler;
 	private readonly config: RecognizerConfig;
@@ -109,6 +125,8 @@ export class GestureRecognizer {
 	private readyDirection: SwipeDirection | null = null;
 	private recent: WheelSample[] = [];
 	private lockedAxis: GestureAxis | null = null;
+	private startDirection: SwipeDirection | null = null; // at the axis lock
+	private resting: boolean = false; // pause noticed while swiping
 	private onsetSpeed: number = 0;
 	private accelerated: boolean = false;
 	private strokeVelocity: number = 0; // fastest since the last change of direction, for flicks
@@ -145,18 +163,32 @@ export class GestureRecognizer {
 	 */
 	feed(sample: WheelSample, accept: () => boolean) {
 		// Chromium drops the phase-ended event on macOS; Windows may send (0,0) at fling begin (PLAN.md)
-		if (sample.dx === 0 && sample.dy === 0) {
+		if (sample.dx === 0 && sample.dy === 0 && !sample.momentum) {
 			return;
+		}
+		// Pauses cannot be measured across a clock that jumped back: without a
+		// reset, no gesture would end until it caught up (F48)
+		if (sample.t < this.lastTime - this.config.gestureGapMs) {
+			this.reset();
 		}
 		const interval = sample.t - this.lastTime;
 
 		// Pauses since the previous event, in case the timer has not fired yet
 		this.tick(sample.t);
+		this.resting = false;
 
+		if (sample.momentum) {
+			this.lift();
+			this.lastTime = Math.max(sample.t, this.lastTime);
+			return;
+		}
 		if (this.state !== 'idle') {
 			this.recordVelocity(sample);
 		}
-		if (this.state === 'settling') {
+		if (this.state === 'settling' && sample.momentum === false) {
+			// Fingers back on the trackpad
+			this.endGesture();
+		} else if (this.state === 'settling') {
 			this.followTrail(sample);
 			if (this.trailReaccelerates()) {
 				// Fingers back on the trackpad: a new swipe, including its start
@@ -205,7 +237,11 @@ export class GestureRecognizer {
 		}
 		const idle = now - this.lastTime;
 		if (this.state === 'swiping' || this.state === 'releasing') {
-			if (idle >= this.config.releaseTimeoutMs) {
+			if (this.scrollEnd?.active) {
+				if (idle >= this.config.restMs) {
+					this.rest(this.scrollEnd);
+				}
+			} else if (idle >= this.config.releaseTimeoutMs) {
 				// Events stopped instead of trickling out: the finger stopped, so it was no momentum
 				if (this.state === 'releasing') {
 					this.updateProgress();
@@ -226,6 +262,10 @@ export class GestureRecognizer {
 				return null;
 			case 'swiping':
 			case 'releasing':
+				if (this.scrollEnd?.active) {
+					// A resting swipe waits for the fingers to lift, however long that takes
+					return this.resting ? null : this.lastTime + this.config.restMs;
+				}
 				return this.lastTime + this.config.releaseTimeoutMs;
 			default:
 				return this.lastTime + this.config.gestureGapMs;
@@ -242,8 +282,10 @@ export class GestureRecognizer {
 		this.readyDirection = null;
 		this.recent = [sample];
 		this.lockedAxis = null;
+		this.startDirection = null;
 		this.onsetSpeed = Math.abs(sample.dx) / interval;
-		this.accelerated = accelerated;
+		// No leftover momentum to rule out if Chromium says the fingers are down
+		this.accelerated = accelerated || sample.momentum === false;
 		this.strokeVelocity = 0;
 		this.previous = null;
 		this.peak = null;
@@ -255,6 +297,23 @@ export class GestureRecognizer {
 	private endGesture() {
 		this.state = 'idle';
 		this.handler.end();
+	}
+
+	/** Abandon the current gesture without navigating; the next sample starts from scratch. */
+	private reset() {
+		if (this.state === 'swiping' || this.state === 'releasing') {
+			this.handler.release({
+				reason: 'clock-reset',
+				direction: directionOf(this.sumX),
+				navigate: false,
+				progress: Math.abs(this.sumX) / this.threshold,
+				velocity: 0,
+			});
+		}
+		if (this.state !== 'idle') {
+			this.endGesture();
+		}
+		this.lastTime = -Infinity;
 	}
 
 	/** Collect movement until the axis can be decided, then lock it for the whole gesture. */
@@ -276,6 +335,7 @@ export class GestureRecognizer {
 			}
 			this.state = 'swiping';
 			this.lockedAxis = 'horizontal';
+			this.startDirection = directionOf(this.sumX);
 			this.handler.axis('horizontal');
 			this.updateProgress();
 			this.watchRelease(sample);
@@ -287,9 +347,18 @@ export class GestureRecognizer {
 		}
 	}
 
+	/**
+	 * Swipe distance. In browsers a swipe stays on the side where it started, so
+	 * moving back too far while cancelling never navigates the other way.
+	 */
+	private offset(): number {
+		return this.scrollEnd?.active && directionOf(this.sumX) !== this.startDirection ? 0 : this.sumX;
+	}
+
 	private updateProgress() {
-		const direction = directionOf(this.sumX);
-		const progress = Math.abs(this.sumX) / this.threshold;
+		const offset = this.offset();
+		const direction = directionOf(offset);
+		const progress = Math.abs(offset) / this.threshold;
 
 		// "Ready" belongs to one side of the start point, with hysteresis against flicker
 		if (direction !== this.readyDirection) {
@@ -303,8 +372,35 @@ export class GestureRecognizer {
 
 	// === Release ===
 
+	/** Momentum started, so the fingers lifted: decide on the state they left, then swallow the momentum. */
+	private lift() {
+		if (this.state === 'swiping' || this.state === 'releasing') {
+			this.release('lift', this.offset(), this.ready, this.velocity('dx'));
+		}
+		if (this.state !== 'idle') {
+			this.state = 'settling';
+		}
+	}
+
+	/** The wheel events paused: the fingers either rest on the trackpad or lifted without momentum. */
+	private rest(scrollEnd: ScrollEndSource) {
+		this.resting = true;
+		if (this.state === 'releasing') {
+			// Momentum does not pause, so it was the finger slowing down
+			this.resumeSwipe(this.previous!);
+		}
+		if (scrollEnd.ended()) {
+			// Lifted from rest, so no flick
+			this.release('lift', this.offset(), this.ready, 0);
+			this.endGesture();
+		}
+	}
+
 	/** Track the speed peak; one step of steady decay after it freezes the swipe as a pending release. */
 	private watchRelease(sample: WheelSample) {
+		if (sample.momentum === false) {
+			return; // the fingers are down, nothing to infer
+		}
 		const velocity = this.velocity('dx');
 		const point = { t: sample.t, speed: Math.abs(velocity), velocity };
 		const previous = this.previous;
@@ -326,7 +422,7 @@ export class GestureRecognizer {
 		const reached = crossingTime(previous ?? peak, point, target);
 		const rate = decayRate(this.config.momentumStep, reached - peak.t);
 		if (rate >= this.config.momentumMinRate && rate <= this.config.momentumMaxRate) {
-			this.frozen = { t: reached, speed: target, velocity, offset: this.sumX, ready: this.ready };
+			this.frozen = { t: reached, speed: target, velocity, offset: this.offset(), ready: this.ready };
 			this.state = 'releasing';
 		} else {
 			// Too abrupt or too slow for momentum: judge further decay from here
@@ -452,9 +548,10 @@ export class GestureRecognizer {
 	/**
 	 * Vertical scrolling stays latched while the finger scrolls, but a clearly
 	 * horizontal event after it slowed down or paused starts a new gesture.
+	 * Not needed where Chromium tells momentum apart: the lift ends the gesture.
 	 */
 	private verticalGivesWay(sample: WheelSample, interval: number): boolean {
-		if (this.lockedAxis !== 'vertical') {
+		if (this.lockedAxis !== 'vertical' || sample.momentum === false) {
 			return false;
 		}
 		const horizontal = Math.abs(sample.dx) >= this.config.restartMinDelta

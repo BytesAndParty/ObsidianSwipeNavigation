@@ -8,7 +8,7 @@ Obsidian desktop plugin enabling two-finger trackpad swipe gestures for back/for
 - **Author:** Robert Stickler
 - **License:** MIT
 
-**v1.1 rework in progress:** [PLAN.md](PLAN.md) (German) has the goal, phases, decisions and risks; [TODO.md](TODO.md) has the findings F1–F39 and the checklists. Read both before changing gesture behavior.
+**v1.1 rework in progress:** [PLAN.md](PLAN.md) (German) has the goal, phases, decisions and risks; [TODO.md](TODO.md) has the findings F1–F51 and the checklists. Read both before changing gesture behavior.
 
 **Start here:** PLAN.md → "Übergabe (Stand 2026-10-15, abends)": state, open items in order, what was tried for release detection, the 3 failing tests. Phase 2 (recognizer) is work in progress, Phase 3 (indicator) is a draft not wired into main.ts, nothing is tested on a device.
 
@@ -52,6 +52,7 @@ src/
   GestureRecorder.ts   — Debug-mode trace recorder, scenario picker, trace saving
   trace.ts             — Trace file format (types and constants only, no 'obsidian' import)
   clock.ts             — Absolute timestamps comparable across windows
+  inputEvents.ts       — Scroll events from Electron's browser process: tells when resting fingers lift (F49), also recorded in traces
   types.ts             — Settings interface, defaults, constants
   SettingsTab.ts       — Obsidian settings tab UI
 test/
@@ -72,7 +73,7 @@ main.js              — Compiled output (generated, do not edit)
 - Passive `wheel` listeners on the document of every window (main window and pop-outs), tracked in `windowCleanups`, attached on `window-open`, detached on `window-close`
 - `main.ts` feeds every wheel event to `GestureRecognizer` (pure, no DOM) and reacts to its callbacks (`axis`, `progress`, `release`, `end`); a timer calls `tick()` so pauses are noticed
 - For the first event of each gesture (vertical scrolling included) the recognizer calls back into `evaluateGestureStart()` (context.ts), which decides once whether the gesture may navigate and which pane it navigates. The decision holds until the gesture ends, including momentum
-- Recognizer: axis lock after 12 px, offset from the gesture start, threshold = `sensitivity * SWIPE_THRESHOLD_MULTIPLIER`, ready with hysteresis, release inferred from equal speed steps (pending → confirmed or resumed) or a 400 ms pause, flick detection, momentum swallowed afterwards. Parameters in `RECOGNIZER_DEFAULTS` are provisional until tuned with traces
+- Recognizer: axis lock after 12 px, offset from the gesture start, threshold = `sensitivity * SWIPE_THRESHOLD_MULTIPLIER`, ready with hysteresis, flick detection. On macOS the swipe is released when the fingers lift (`WheelEvent.momentum`, `ScrollEndWatcher`); only without these signals it is inferred from equal speed steps (pending → confirmed or resumed) or a 400 ms pause (F49), momentum swallowed afterwards. Parameters in `RECOGNIZER_DEFAULTS` are provisional until tuned with traces
 - Navigation uses the swiped pane's own history (`leaf.history.back()/forward()`), with `app:go-back`/`app:go-forward` as fallback
 - Visual feedback: still the old edge indicators in main.ts (`--swipe-nav-pane-*` CSS variables); `SwipeIndicator` replaces them in Phase 3
 - Debug mode: gesture recorder writes raw wheel events plus markers as JSON traces for tuning
@@ -103,5 +104,5 @@ main.js              — Compiled output (generated, do not edit)
 
 - `main.js` is generated — never edit directly
 - Plugin is desktop-only (`isDesktopOnly: true` in manifest)
-- No native OS gesture API access (Electron limitation) — `wheel` events cannot tell finger-down, finger-lifted and momentum apart
+- Plain `wheel` events cannot tell finger-down, finger-lifted and momentum apart. `WheelEvent.momentum` (Chromium 151+, in 150 only with `--enable-blink-features=WheelEventMomentum`) and Electron's `input-event` can (F49)
 - `CLAUDE.md` is committed; the local permissions in `.claude/` are in `.gitignore`

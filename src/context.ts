@@ -13,6 +13,7 @@ const SCROLL_EPSILON = 1;
 export type GestureRejectReason =
 	| 'modifier-key'
 	| 'mouse-wheel'
+	| 'handled-by-content'
 	| 'no-pane'
 	| 'sidebar'
 	| 'disabled-view'
@@ -42,6 +43,12 @@ export function evaluateGestureStart(
 		return { leaf: null, reason: 'mouse-wheel' };
 	}
 
+	// Content that handles the wheel itself. Browsers do not swipe over it either,
+	// and Chromium reports no scroll gesture and thus no lifted fingers (F49)
+	if (event.defaultPrevented) {
+		return { leaf: null, reason: 'handled-by-content' };
+	}
+
 	// Modals, menus, the ribbon and the status bar are outside every pane
 	const target = event.target as Node | null;
 	const leaf = target ? findLeafAt(workspace, target) : null;
@@ -56,7 +63,7 @@ export function evaluateGestureStart(
 	if (disabledViewTypes.includes(viewType)) {
 		return { leaf: null, reason: 'disabled-view', viewType };
 	}
-	if (canScrollHorizontally(target, leaf.view.containerEl, event.deltaX)) {
+	if (canScrollHorizontally(target, event.deltaX)) {
 		return { leaf: null, reason: 'scrollable-content', viewType };
 	}
 
@@ -79,11 +86,12 @@ function isSidebarLeaf(workspace: Workspace, leaf: WorkspaceLeaf): boolean {
 }
 
 /**
- * Whether any element between the target and the pane boundary can still
- * scroll in the direction of scrollDelta. Like Safari, swiping only navigates
- * once the content under the pointer has reached its edge.
+ * Whether the target or any element around it can still scroll in the
+ * direction of scrollDelta. Like Safari, swiping only navigates once the
+ * content under the pointer has reached its edge. Does not stop at the pane:
+ * stacked tabs scroll in a container around their panes (F47).
  */
-function canScrollHorizontally(target: Node, boundary: HTMLElement, scrollDelta: number): boolean {
+function canScrollHorizontally(target: Node, scrollDelta: number): boolean {
 	// A gesture that starts vertically latches to a vertical scroller (Chromium's
 	// scroll latching), so horizontally scrollable content does not scroll (F35)
 	if (scrollDelta === 0) {
@@ -94,9 +102,6 @@ function canScrollHorizontally(target: Node, boundary: HTMLElement, scrollDelta:
 	while (el) {
 		if (isScrollableTowards(el, scrollDelta)) {
 			return true;
-		}
-		if (el === boundary) {
-			break;
 		}
 		el = el.parentElement;
 	}

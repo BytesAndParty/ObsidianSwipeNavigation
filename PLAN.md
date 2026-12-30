@@ -1,6 +1,6 @@
 # Plan: Swipe Navigation v1.1
 
-Überblick über Ziel, Stand, Phasen und Entscheidungen. Die Checkliste mit dem Fortschritt steht in [TODO.md](TODO.md), die Findings sind dort als F1–F39 nummeriert.
+Überblick über Ziel, Stand, Phasen und Entscheidungen. Die Checkliste mit dem Fortschritt steht in [TODO.md](TODO.md), die Findings sind dort als F1–F51 nummeriert.
 
 ## Übergabe (Stand 2026-10-15, abends)
 
@@ -52,7 +52,9 @@ Für alle, die hier weitermachen: Dieser Abschnitt sagt, wo die Arbeit steht, wa
 
 Geparkt: Drei-Finger-Wischen (F46), von Robert am 2026-10-16 zurückgestellt.
 
-Danach, optional: F28 (Zoom), F19 (Übergangsanimation), `WheelEvent.momentum` ab Chromium 151.
+Danach, optional: F28 (Zoom), F19 (Übergangsanimation).
+
+**Schritt 3 überdenken (Stand 2026-12-30):** Unter macOS entscheidet jetzt das echte Abheben der Finger (F49), geprüft mit eingespeisten Events, noch nicht am Trackpad. Die Heuristik ist nur noch der Rückfall: für Windows und Linux, und unter macOS für Obsidian mit Chromium 150 ohne Startparameter. Bestätigt das Trackpad das Signal, lohnt sich weitere Feinarbeit an ihr kaum.
 
 Zusammenarbeit: Die Hauptsession koordiniert und wertet aus, Opus-Subagenten setzen um. Schritt 2 ist so gelaufen.
 
@@ -240,7 +242,7 @@ Der Kern für das Gefühl. Die Klasse `GestureRecognizer` (`src/GestureRecognize
   
   `test/replay.test.ts` spielt Traces aus `test/fixtures/traces/` ab und prüft das Ergebnis pro Szenario.
 
-Später: Ab Chromium 151 gibt es `WheelEvent.momentum`, ein echtes Momentum-Signal. Sobald Obsidian eine Electron-Version damit ausliefert (Stand 2026-10-15: Chromium 142), ersetzt es per Feature-Erkennung die Heuristik.
+Später: Ab Chromium 151 gibt es `WheelEvent.momentum`, ein echtes Momentum-Signal. Unter macOS ersetzt es per Feature-Erkennung schon die Heuristik (F49). Obsidian 1.15.1 (Electron 43, Chromium 150) braucht dafür noch einen Startparameter, ab Electron 44 geht es ohne. Das Loslassen ohne Momentum meldet Electrons `input-event` auch ohne Parameter.
 
 ### Phase 3: Gefühl wie in Safari (Entwurf, nicht eingebaut)
 
@@ -284,6 +286,7 @@ Entwurf in `src/SwipeIndicator.ts` und `src/SwipeIndicator.draft.css`, Einbau si
 | Entscheidung mit dem eingefrorenen, angezeigten Stand | Was der Indikator zeigt, entscheidet (F30). Ein späterer Stand lässt Momentum mitzählen (v2b, F1). |
 | Anlauf-Pflicht für neue Gesten | Nach einem Ruckeln oder einem zu früh feuernden Timer darf übrig gebliebenes Momentum keine zweite Navigation auslösen (F34). |
 | Umkehr in der Ruhephase startet keine Geste | Sonst navigiert eine Abbruch-Bewegung nach einem falsch erkannten Loslassen in die Gegenrichtung (F29). Gilt auch, wenn die Umkehr abbremst (F39). |
+| Mit Signal entscheidet nur das Abheben (2026-12-30) | Vorbild sind Safari und Chrome. Ruhende Finger navigieren nie, egal wie lange (F49). |
 | Kein Cooldown zwischen Gesten | Eine Geste löst höchstens einmal aus, Momentum wird geschluckt. Ein Cooldown würde nur bewusste zweite Swipes verschlucken (F18). |
 | Richtung als Einstellung | Chromium meldet nicht, ob die Deltas durch Natural Scrolling invertiert sind. |
 | Maus-Erkennung per Heuristik | `deltaMode` ungleich 0 oder `wheelDeltaX` als 120er-Vielfaches, dessen Verhältnis zu `deltaX` nicht das eines Trackpads ist (F26). Wird mit den Traces geprüft. |
@@ -309,7 +312,7 @@ Faktencheck vom 2026-10-15 zur Wheel-Verarbeitung in Chromium, belegt im Chromiu
   - Mausrad-Notches: 120 pro Notch
   - macOS-Trackpad-Deltas sind ganzzahlig.
 - **Zoom:** Alle Deltas werden durch `devicePixelRatio` geteilt, und das enthält den Seitenzoom.
-- **Momentum und Abheben:** Momentum-Events sind normale Wheel-Events mit demselben Ziel. Das Phase-Ended-Event beim Abheben erreicht JS unter macOS nicht.
+- **Momentum und Abheben:** Momentum-Events sind normale Wheel-Events mit demselben Ziel. Das Phase-Ended-Event beim Abheben erreicht JS unter macOS nicht. Im Browser-Prozess ist es sichtbar: Folgt 100 ms lang kein Momentum, meldet Electrons `input-event` ein `gestureScrollEnd` (F49).
 - **Zusammenfassen:** Ist der Main-Thread blockiert, fasst Chromium Wheel-Events zu einem zusammen (Summe der Deltas, Zeitstempel des letzten).
 - **Latching:** Wheel-Scroll-Latching ist auf allen Desktop-Plattformen aktiv. Eine Geste bleibt beim Scroller, auf dem sie begann, auch durch Momentum. Gewählt wird der erste Vorfahr, der in der Anfangsrichtung scrollen kann.
 

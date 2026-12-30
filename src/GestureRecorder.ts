@@ -1,15 +1,20 @@
 import { App, Platform, SuggestModal, apiVersion, normalizePath } from 'obsidian';
 import {
-	GestureTrace, TraceMarker, TraceWheelEvent, TRACE_VERSION,
+	GestureTrace, TraceInputEvent, TraceMarker, TraceWheelEvent, TRACE_VERSION,
 	MOD_SHIFT, MOD_CTRL, MOD_ALT, MOD_META,
 } from './trace';
 import { absoluteEventTime, now } from './clock';
+import { watchInputEvents } from './inputEvents';
 
 // === Constants ===
 
 // Upper bound so a forgotten recording cannot grow without limit
 // (~7 minutes of continuous 120 Hz trackpad input).
 const MAX_TRACE_EVENTS = 50000;
+
+// Browser-side events worth recording. The source also reports keys and mouse
+// buttons, which must not end up in a trace.
+const RECORDED_INPUT_EVENTS = ['mouseWheel', 'gestureScrollBegin', 'gestureScrollEnd', 'gestureFlingStart', 'gestureFlingCancel'];
 
 // Folder inside the plugin directory where traces are saved
 const TRACE_FOLDER = 'traces';
@@ -31,10 +36,10 @@ export interface RecordingScenario {
 }
 
 export const RECORDING_SCENARIOS: RecordingScenario[] = [
-	{ id: 'back-slow', name: 'Swipe back: slow', instructions: 'Slow, deliberate two-finger swipe back until the arrow appears, then lift. Repeat 5 times.' },
+	{ id: 'back-slow', name: 'Swipe back: slow', instructions: 'Slow, deliberate two-finger swipe back until the arrow lights up, then lift. Repeat 5 times.' },
 	{ id: 'back-fast', name: 'Swipe back: quick flick', instructions: 'Short, fast two-finger flick back. Repeat 5 times.' },
-	{ id: 'back-hold', name: 'Swipe back: hold, then lift', instructions: 'Swipe back until the arrow appears, keep your fingers still on the trackpad for about 1 second, then lift. Repeat 3 times.' },
-	{ id: 'back-cancel', name: 'Swipe back: cancel', instructions: 'Swipe back until the arrow appears, move back to the start without lifting, then lift. Repeat 3 times.' },
+	{ id: 'back-hold', name: 'Swipe back: hold, then lift', instructions: 'Swipe back until the arrow lights up, keep your fingers still on the trackpad for about 1 second, then lift. Repeat 3 times.' },
+	{ id: 'back-cancel', name: 'Swipe back: cancel', instructions: 'Swipe back until the arrow lights up, move back to the start without lifting, then lift. Repeat 3 times.' },
 	{ id: 'forward', name: 'Swipe forward', instructions: 'Normal two-finger swipe forward. Repeat 5 times.' },
 	{ id: 'vertical-scroll', name: 'Vertical scrolling', instructions: 'Scroll a long note up and down as usual, including fast flicks. About 15 seconds.' },
 	{ id: 'scroll-then-swipe', name: 'Scroll, then swipe back', instructions: 'Scroll down with a quick flick, then swipe back right away while the note is still moving. Repeat 5 times.' },
@@ -86,6 +91,8 @@ export class GestureRecorder {
 	private scenario: RecordingScenario | null = null;
 	private startTime: number = 0;
 	private events: TraceWheelEvent[] = [];
+	private inputEvents: TraceInputEvent[] = [];
+	private unwatchInputEvents: (() => void) | null = null;
 	private markers: TraceMarker[] = [];
 	private truncated: boolean = false;
 	private refreshRateHz: number | null = null;
@@ -99,6 +106,12 @@ export class GestureRecorder {
 		this.scenario = scenario;
 		this.startTime = now();
 		this.events = [];
+		this.inputEvents = [];
+		this.unwatchInputEvents = watchInputEvents(window, ({ type }) => {
+			if (RECORDED_INPUT_EVENTS.includes(type) && this.inputEvents.length < MAX_TRACE_EVENTS) {
+				this.inputEvents.push({ t: round(now() - this.startTime), type });
+			}
+		});
 		this.markers = [];
 		this.truncated = false;
 		this.refreshRateHz = null;
@@ -125,6 +138,7 @@ export class GestureRecorder {
 			wdx: legacy.wheelDeltaX ?? 0,
 			wdy: legacy.wheelDeltaY ?? 0,
 			mods: modifierFlags(event),
+			mom: event.momentum,
 		});
 	}
 
@@ -139,6 +153,8 @@ export class GestureRecorder {
 		if (!scenario) return null;
 		this.scenario = null;
 		this.session++;
+		this.unwatchInputEvents?.();
+		this.unwatchInputEvents = null;
 
 		return {
 			version: TRACE_VERSION,
@@ -158,6 +174,7 @@ export class GestureRecorder {
 			},
 			settings: context.settings,
 			events: this.events,
+			inputEvents: this.inputEvents,
 			markers: this.markers,
 		};
 	}

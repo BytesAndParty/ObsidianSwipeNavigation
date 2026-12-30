@@ -19,6 +19,14 @@ export interface TraceWheelEvent {
 	wdx: number;  // legacy wheelDeltaX, multiples of 120 hint at a notched mouse wheel
 	wdy: number;  // legacy wheelDeltaY
 	mods: number; // MOD_* bit flags
+	mom?: boolean; // WheelEvent.momentum, only where Chromium supports it (F49)
+}
+
+// Scroll input as seen by Electron's browser process, which knows more than the
+// page: see src/inputEvents.ts (F49)
+export interface TraceInputEvent {
+	t: number; // arrival in the renderer, ms since recording start
+	type: string;
 }
 
 // Plugin-side events (gesture start/end, navigation, file-open) on the same clock
@@ -46,5 +54,6 @@ export interface GestureTrace {
 	};
 	settings: Record<string, unknown>;
 	events: TraceWheelEvent[];
+	inputEvents?: TraceInputEvent[];
 	markers: TraceMarker[];
 }

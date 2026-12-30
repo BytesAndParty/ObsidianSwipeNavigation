@@ -69,11 +69,11 @@ Electron gives plugins no access to native trackpad gestures, so the plugin read
 1. At the start of each gesture it checks once whether the gesture may navigate at all: which pane is under the pointer, whether that view is excluded, whether the content there can still scroll horizontally, and whether the input looks like a mouse wheel.
 2. After the first few pixels it locks the gesture to an axis. Vertical gestures are left alone.
 3. While you swipe, the arrow follows the distance from the start point. Swiping back past the start point cancels.
-4. Wheel events do not say when your fingers leave the trackpad, so the plugin infers it: smoothly slowing events are the trackpad's momentum after lifting, and a pause of 400 ms is the fallback. It then navigates if the arrow was filled or the swipe was a quick flick, and ignores the rest of the momentum.
+4. When you lift your fingers, the plugin navigates if the arrow was filled or the swipe was a quick flick, and ignores the trackpad's momentum. On macOS, resting your fingers never navigates. On Windows and Linux lifting is not reported, so the plugin infers it from smoothly slowing events or a pause of 400 ms.
 
 ## Limitations
 
-1. **Lifting is inferred**, not reported by the system. A finger that slows down very evenly before swiping back can look like lifting. If you hold your fingers still and then lift, navigation waits for the 400 ms pause.
+1. **Lifting is partly inferred.** On macOS this only concerns lifting while your fingers still move, and only until Obsidian ships with Chromium 151 or later: a finger that slows down very evenly can then look like lifting. On Windows and Linux, holding still for 400 ms also counts as lifting.
 2. **Right after scrolling vertically**, a swipe is ignored until the scrolling has come to rest for a moment.
 3. **Zoom**: at a zoom level other than 100 % the swipe distance changes with it.
 4. **Mouse detection** is a heuristic: high-resolution mice, and mouse wheels at a zoom other than 100 %, may not be recognized.
